@@ -1,0 +1,86 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The whole grid, on pull requests and when run by hand before a tag. A push to main runs only `newest`.
+  test:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # The floors on the lowest PHP and the oldest MariaDB an app runs (11.8); the newest everything, which also
+        # runs the rest of the check.
+        include:
+          - { php: '8.4', deps: prefer-lowest, mariadb: '11.8' }
+          - { php: '8.4', deps: prefer-stable, mariadb: '11.8' }
+          - { php: '8.5', deps: prefer-lowest, mariadb: '12.3' }
+          - &newest { php: '8.5', deps: prefer-stable, mariadb: '12.3' }
+
+    name: &name PHP ${{ matrix.php }} · ${{ matrix.deps }} · MariaDB ${{ matrix.mariadb }}
+
+    services: &services
+      mariadb:
+        image: mariadb:${{ matrix.mariadb }}
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: 'yes'
+          MARIADB_DATABASE: testing_laravel_testing
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+
+    env: &env
+      DB_HOST: 127.0.0.1
+      DB_USERNAME: root
+      DB_PASSWORD: ''
+
+    steps: &steps
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_mysql, pcntl, posix
+          coverage: none
+
+      # A prefer-lowest floor can carry advisories; only advisory blocking is turned off.
+      - run: composer update --${{ matrix.deps }} --prefer-dist --no-interaction --no-progress
+        env:
+          COMPOSER_POLICY_ADVISORIES_BLOCK: ${{ matrix.deps == 'prefer-lowest' && '0' || '1' }}
+
+      - if: matrix.php == '8.5' && matrix.deps == 'prefer-stable'
+        run: |
+          composer validate --strict
+          vendor/bin/pint --test
+          vendor/bin/phpstan analyse --no-progress --memory-limit=1G
+
+      # Both orders: a committed class must work after a transactional neighbour and leave the next one migrating.
+      - run: composer test:neighbours
+
+  # A push to main: the grid's newest row, which also runs the rest of the check.
+  newest:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include: [*newest]
+    name: *name
+    services: *services
+    env: *env
+    steps: *steps

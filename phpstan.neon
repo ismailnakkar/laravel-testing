@@ -1,0 +1,11 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+
+parameters:
+    level: 8
+    paths:
+        - src
+        # A trait is analysed only where a class uses it: the tests use all three.
+        - tests
+    excludePaths:
+        - tests/Fixtures

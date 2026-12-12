@@ -1,0 +1,288 @@
+# One Laravel app's CI, called from the app's own workflow (see the README's "CI workflow"):
+#
+#   jobs:
+#     ci:
+#       uses: ismailnakkar/laravel-testing/.github/workflows/laravel-app.yml@v1.0.0
+#       with: {...}
+#
+# Its jobs run on the caller's repository and commit. Every action is pinned to a full commit SHA, its release in a
+# comment, as the apps pinned them.
+name: Laravel app
+
+on:
+  workflow_call:
+    inputs:
+      php-version:
+        description: The PHP version every job runs.
+        type: string
+        default: '8.5'
+      php-extensions:
+        description: setup-php's extensions list.
+        type: string
+        default: bcmath, curl, intl, mbstring, pdo_mysql, redis, zip
+      node-version:
+        description: setup-node's version; keep it in step with the app's Sail runtime.
+        type: string
+        default: lts/*
+      mariadb-version:
+        description: The MariaDB image tag the tests run against; the app's production version.
+        type: string
+        default: '11.8'
+      redis:
+        description: Start a Redis service for tests that drive Redis directly (REDIS_HOST and REDIS_PORT are set).
+        type: boolean
+        default: false
+      app-env:
+        description: >-
+          KEY=VALUE lines exported to every job before Composer runs, such as the hosts the routes name: routes load on
+          every artisan boot, package:discover included.
+        type: string
+        default: ''
+      build:
+        description: >-
+          The asset build, one command per line, run before the tests (pages render through the Vite manifest). Not
+          `npm run build`, which re-runs the type check; no .env exists yet, so an obfuscator reading one stays off.
+        type: string
+        default: npx vite build
+      obfuscator-names:
+        description: >-
+          Space-separated identifiers that must not be readable in public/build/assets/*.js after a build with
+          OBFUSCATOR_ENABLE=true. Setting it turns on the obfuscator job, which also checks that
+          @ismailnakkar/vite-obfuscator logged that it ran.
+        type: string
+        default: ''
+      obfuscator-boundary-entry:
+        description: >-
+          With obfuscator-boundary-module, an entry outside the obfuscated island: the job imports the module there and
+          expects vite-obfuscator's boundary guard to fail the build.
+        type: string
+        default: ''
+      obfuscator-boundary-module:
+        description: A module only the island may import, such as @ismailnakkar/visit-ladder.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  php:
+    name: PHP
+    runs-on: ubuntu-latest
+
+    services:
+      # Root access: the suite migrates its own schemas beside `testing`.
+      mariadb:
+        image: mariadb:${{ inputs.mariadb-version }}
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: 'yes'
+          MARIADB_DATABASE: testing
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+
+      # An empty image starts no service.
+      redis:
+        image: ${{ inputs.redis && 'redis:alpine' || '' }}
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Production's secrets: no step reads them, so the actions and packages that run here never see them.
+          sparse-checkout: |
+            /*
+            !/.env.prod
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Export the app's environment
+        env:
+          APP_ENV_LINES: ${{ inputs.app-env }}
+        run: printf '%s\n' "$APP_ENV_LINES" >> "$GITHUB_ENV"
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          # Else it saves the job's token where every package installed later can read it.
+          github-token: ''
+          php-version: ${{ inputs.php-version }}
+          extensions: ${{ inputs.php-extensions }}
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Audit dependencies
+        run: composer audit
+
+      - name: Check formatting
+        run: vendor/bin/pint --test
+
+      - name: Static analysis
+        run: vendor/bin/phpstan analyse --no-progress --memory-limit=1G
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Build assets
+        env:
+          BUILD: ${{ inputs.build }}
+        run: bash -eo pipefail -c "$BUILD"
+
+      - name: Run tests
+        # The .env must exist for `artisan test`, but never as a copy of .env.example: that points at the dev schema.
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_USERNAME: root
+          DB_PASSWORD: ''
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: 6379
+        run: |
+          printf 'APP_KEY=\n' > .env
+          # --force: without it key:generate prompts and a non-interactive runner aborts, leaving APP_KEY empty.
+          php artisan key:generate --force
+          php artisan test --order-by=random
+
+      # A duplicate route name or a closure route fails here, not at the deploy's route:cache.
+      - name: Route cache builds
+        run: |
+          php artisan route:cache
+          php artisan route:clear
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            /*
+            !/.env.prod
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Export the app's environment
+        env:
+          APP_ENV_LINES: ${{ inputs.app-env }}
+        run: printf '%s\n' "$APP_ENV_LINES" >> "$GITHUB_ENV"
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          github-token: ''
+          php-version: ${{ inputs.php-version }}
+          extensions: ${{ inputs.php-extensions }}
+          coverage: none
+
+      # package.json may link a package's script from vendor/ (laravel-captcha's widget).
+      - name: Install PHP dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+
+      - name: Type-check
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run tests
+        run: npm run test:js
+
+  obfuscator:
+    name: Obfuscator build
+    if: inputs.obfuscator-names != ''
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            /*
+            !/.env.prod
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Export the app's environment
+        env:
+          APP_ENV_LINES: ${{ inputs.app-env }}
+        run: printf '%s\n' "$APP_ENV_LINES" >> "$GITHUB_ENV"
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          github-token: ''
+          php-version: ${{ inputs.php-version }}
+          extensions: ${{ inputs.php-extensions }}
+          coverage: none
+
+      - name: Install PHP dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build with the obfuscator on
+        env:
+          OBFUSCATOR_ENABLE: 'true'
+        run: |
+          set -o pipefail
+          npx vite build 2>&1 | tee "$RUNNER_TEMP/obfuscator-build.log"
+
+      - name: Assert the build is obfuscated
+        env:
+          NAMES: ${{ inputs.obfuscator-names }}
+        run: |
+          if ! grep -q 'Obfuscating' "$RUNNER_TEMP/obfuscator-build.log"; then
+            echo "::error::the build log has no Obfuscating line - the plugin never engaged"
+            exit 1
+          fi
+          for name in $NAMES; do
+            if grep -l -- "$name" public/build/assets/*.js; then
+              echo "::error::$name is readable in a built chunk - the obfuscator did not run"
+              exit 1
+            fi
+          done
+          echo "the plugin engaged and no listed identifier is readable in any built chunk"
+
+      # The probe must be a live reference: a side-effect-only import is tree-shaken and never trips the guard.
+      - name: Assert the island boundary guard fires
+        if: inputs.obfuscator-boundary-entry != '' && inputs.obfuscator-boundary-module != ''
+        env:
+          ENTRY: ${{ inputs.obfuscator-boundary-entry }}
+          MODULE: ${{ inputs.obfuscator-boundary-module }}
+        run: |
+          printf "\nimport * as boundaryProbe from '%s';\nconsole.log(boundaryProbe);\n" "$MODULE" >> "$ENTRY"
+          if OBFUSCATOR_ENABLE=true npx vite build > "$RUNNER_TEMP/boundary-build.log" 2>&1; then
+            echo "::error::$MODULE was imported from $ENTRY, outside the island, and the build still passed"
+            exit 1
+          fi
+          if ! grep -q 'bundled but NOT obfuscated' "$RUNNER_TEMP/boundary-build.log"; then
+            cat "$RUNNER_TEMP/boundary-build.log"
+            echo "::error::the build failed, but not at the island boundary guard"
+            exit 1
+          fi
+          echo "boundary guard fired as expected"

@@ -1,0 +1,72 @@
+{
+    "name": "ismailnakkar/laravel-testing",
+    "description": "Shared dev tooling for Laravel apps and packages: committed-database race tests, a fake breach list, translation checks, one Pint rule set and one reusable CI workflow.",
+    "keywords": [
+        "laravel",
+        "testing",
+        "phpunit",
+        "pint",
+        "translations",
+        "concurrency"
+    ],
+    "homepage": "https://github.com/ismailnakkar/laravel-testing",
+    "license": "MIT",
+    "type": "library",
+    "authors": [
+        {
+            "name": "Ismail Nakkar",
+            "email": "juge.steam@gmail.com"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ismailnakkar/laravel-testing/issues"
+    },
+    "require": {
+        "php": "^8.4",
+        "laravel/framework": "^13.0",
+        "phpunit/phpunit": "^12.5.8 || ^13.0"
+    },
+    "require-dev": {
+        "ext-pcntl": "*",
+        "ext-pdo_mysql": "*",
+        "ext-posix": "*",
+        "fakerphp/faker": "^1.24",
+        "guzzlehttp/guzzle": "^7.9.2",
+        "guzzlehttp/promises": "^2.0.3",
+        "guzzlehttp/psr7": "^2.7",
+        "larastan/larastan": "^3.12",
+        "laravel/pint": "^1.32",
+        "orchestra/testbench": "^11.0"
+    },
+    "suggest": {
+        "ext-pcntl": "UsesCommittedDatabase::concurrently() forks its workers",
+        "ext-posix": "UsesCommittedDatabase::concurrently() ends each worker with SIGKILL"
+    },
+    "autoload": {
+        "psr-4": {
+            "Testing\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Testing\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "vendor/bin/phpunit",
+        "lint": "vendor/bin/pint",
+        "analyse": "vendor/bin/phpstan analyse --memory-limit=1G",
+        "check": [
+            "vendor/bin/pint --test",
+            "vendor/bin/phpstan analyse --no-progress --memory-limit=1G",
+            "@test:neighbours"
+        ],
+        "test:neighbours": [
+            "vendor/bin/phpunit --order-by=default",
+            "vendor/bin/phpunit --order-by=reverse"
+        ]
+    },
+    "config": {
+        "sort-packages": true
+    }
+}
