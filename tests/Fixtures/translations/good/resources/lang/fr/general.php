@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'welcome' => 'Bonjour :name !',
+    'welcome' => ':Name, bonjour !',
     'terms' => 'Lisez <a href=":url">les conditions</a>.',
     'apples' => 'Une pomme|:count pommes',
     'none' => '{0} Rien|[1,*] :count choses',

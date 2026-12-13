@@ -26,6 +26,8 @@ trait UsesCommittedDatabase
     /** How long a worker holds the lock its $pauseAfter query took, so the others reach it while it is held. */
     private const int PAUSE_MICROSECONDS = 150_000;
 
+    private const string RELEASE = "go\n";
+
     /**
      * The class before may have left RefreshDatabase's state migrated: Testbench registers a package's migration paths
      * only while nothing is migrated, so the first test's migrate:fresh would build nothing. Nothing here marks it
@@ -67,8 +69,11 @@ trait UsesCommittedDatabase
             if ($pid === 0) {
                 try {
                     fclose($parent);
-                    fgets($child);
-                    fwrite($child, self::answer($worker, $pauseAfter, $snapshotIsolation));
+                    // EOF means the parent failed before the release: the test is over, so the worker must not run.
+                    if (fgets($child) === self::RELEASE) {
+                        fwrite($child, self::answer($worker, $pauseAfter, $snapshotIsolation));
+                    }
+
                     fclose($child);
                 } finally {
                     // Never exit() or return: that would run the suite's shutdown functions and destructors (one may
@@ -83,7 +88,7 @@ trait UsesCommittedDatabase
         }
 
         foreach ($children as [$pid, $socket]) {
-            fwrite($socket, "go\n");
+            fwrite($socket, self::RELEASE);
             stream_set_timeout($socket, self::WORKER_TIMEOUT_SECONDS);
         }
 

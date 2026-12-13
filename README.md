@@ -8,15 +8,15 @@ Dev tooling shared by Laravel apps and packages, for `require-dev` only:
 - `pint.json`: one Pint rule set an app extends.
 - `.github/workflows/laravel-app.yml`: one reusable CI workflow for an app.
 
-Stable: from 1.0 it grows only by addition. A stricter rule, check or CI step is a major release, as it can fail a
-suite that passed.
+Stable: within a major it grows only by addition. A rule, check or CI step stricter than this README describes is a
+major release, as it can fail a suite that passed; a fix that makes one do what this README says is a patch.
 
 ## Install
 
 Needs PHP 8.4+, Laravel 13 and PHPUnit 12.5.8+.
 
 ```bash
-composer require --dev ismailnakkar/laravel-testing
+composer require --dev ismailnakkar/laravel-testing:^2.0
 ```
 
 `UsesCommittedDatabase::concurrently()` also needs the `pcntl` and `posix` extensions (CLI only, as in Sail's image)
@@ -91,8 +91,8 @@ The checks as PHPUnit tests on the class that uses the trait, each naming every 
 | `test_every_language_has_every_source_line_with_the_same_placeholders_markup_and_plurals` | a group file or line another language lacks; a line the source lacks (the framework's own lines excepted); an empty line; other `:placeholders` or HTML tags; other plural branches than the language takes |
 | `test_every_package_override_rewords_lines_the_package_has`                  | a `lang/vendor` namespace no package registers; a key the package doesn't have; a translated override that drifts from the source the app reads; a source rewording another language doesn't reword |
 | `test_every_key_the_code_names_exists_in_the_source_language`                | a `group.key` or `package::group.key` literal (or a `constantKeys()` key) with no line; a plain word naming a group file, which is that whole group on a case-insensitive disk                                  |
-| `test_member_facing_code_names_keys_not_sentences`                           | a sentence passed to `__()`, `trans_choice()` or `@lang()` outside `staffOnlyPaths()`                                                                                                                              |
-| `test_member_facing_keys_are_single_quoted_literals`                         | a double-quoted or concatenated key, or a `$fail('…')->translate()` sentence, which the scan can't read                                                                                                          |
+| `test_member_facing_code_names_keys_not_sentences`                           | a sentence passed to `__()`, `trans_choice()`, `@lang()` or `$fail('…')->translate()` outside `staffOnlyPaths()`                                                                                                   |
+| `test_member_facing_keys_are_single_quoted_literals`                         | a double-quoted or concatenated key, which the scan can't read                                                                                                                                                    |
 | `test_french_keeps_its_no_break_spaces_and_no_other_language_holds_one`      | a plain space before `; ! ? »`, before a `:` that starts no placeholder or after `«` in French; a no-break space in any other language (overrides included)                                                       |
 
 Plural branches: a plain plural line has one branch per plural form of the language, as Laravel's `MessageSelector`
@@ -124,23 +124,24 @@ class TranslationsTest extends TestCase
 }
 ```
 
+English (`en`) is the source language every other one is checked against, as the framework's own lines are. The lang
+folder is the app's `lang_path()`, and the code scanned for keys is a fresh Laravel app's: `app`, `bootstrap/app.php`,
+`resources/views` and `routes`.
+
 The hooks, all but the first with a default:
 
-| Hook                    | Default                                                   | Says                                                                                     |
-|-------------------------|-----------------------------------------------------------|------------------------------------------------------------------------------------------|
-| `translationLocales()`  | (required)                                                | every language, the source one included                                                   |
-| `sourceLocale()`        | `'en'`                                                    | the language every other one is checked against                                          |
-| `translationBasePath()` | the Composer root package's directory                     | the project's root                                                                       |
-| `langPath()`            | `{root}/lang`                                             | the lang directory                                                                       |
-| `translatedCodePaths()` | `['app', 'resources/views']`                              | where the code naming keys lives, from the root                                          |
-| `staffOnlyPaths()`      | `[]`                                                      | path prefixes only staff read, which may hold plain sentences                           |
-| `sourceOnlyGroups()`    | `[]`                                                      | groups only the source language has: `group`, or `namespace::group` for a reworded package's |
-| `constantKeys()`        | `[]`                                                      | keys passed through a constant, which the literal scan can't see                        |
-| `ignoredKeys()`         | `[]`                                                      | `group.key` prefixes another test owns (`validation.attributes.`)                        |
-| `packageLangPaths()`    | the booted app's translator namespaces                    | each namespace and its package's lang directory; a class with no app lists them          |
+| Hook                    | Default                                | Says                                                                                         |
+|-------------------------|----------------------------------------|----------------------------------------------------------------------------------------------|
+| `translationLocales()`  | (required)                             | every language, `en` included                                                                |
+| `translationBasePath()` | the Composer root package's directory  | the project's root                                                                           |
+| `staffOnlyPaths()`      | `[]`                                   | path prefixes only staff read, which may hold plain sentences                               |
+| `sourceOnlyGroups()`    | `[]`                                   | groups only the source language has: `group`, or `namespace::group` for a reworded package's |
+| `constantKeys()`        | `[]`                                   | keys passed through a constant, which the literal scan can't see                            |
+| `ignoredKeys()`         | `[]`                                   | `group.key` prefixes another test owns (`validation.attributes.`)                            |
+| `packageLangPaths()`    | the app's translator namespaces        | each namespace and its package's lang directory                                              |
 
-The checks read files only: a class may extend PHPUnit's own `TestCase` if it lists `packageLangPaths()` (or the app has
-no `lang/vendor` overrides and names no `package::` key); without a booted app or that list, the test says so. The problem finders behind the tests (`translationDrift()`, `packageOverrideDrift()`,
+The checks read files, but take the lang folder from the booted app: the class extends the app's `TestCase`; without a
+booted app, the test says so. The problem finders behind the tests (`translationDrift()`, `packageOverrideDrift()`,
 `unknownKeys()`, `sentencesInCode()`, `unscannableKeys()`, `spacingProblems()`) are protected, for a test of its own.
 
 ## Pint
@@ -174,7 +175,8 @@ replaces this file's.
 
 Every job checks the app out without `.env.prod` and keeps the token out of the workspace (`persist-credentials: false`,
 setup-php's `github-token: ''`); every action is pinned to a full commit SHA. The app needs the npm scripts `typecheck`,
-`lint` and `test:js`, and a `.env`-free test run (the job writes `APP_KEY` itself).
+`lint` and `test:js`, Larastan (or PHPStan) in `require-dev` with the app's `phpstan.neon`, as the PHP job runs
+`vendor/bin/phpstan analyse`, and a `.env`-free test run (the job writes `APP_KEY` itself).
 
 ```yaml
 name: CI
@@ -193,7 +195,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: ismailnakkar/laravel-testing/.github/workflows/laravel-app.yml@v1.0.0
+    uses: ismailnakkar/laravel-testing/.github/workflows/laravel-app.yml@v2.0.0
     with:
       mariadb-version: '12.3'
       redis: true
@@ -223,23 +225,30 @@ jobs:
 
 Pin the ref to a release tag (tags never move) or to its commit SHA.
 
-### A private repository
-
-While this repository is private, GitHub runs its workflow for no one else until its owner allows it: on GitHub, this
-repository's **Settings → Actions → General → Access**, choose **Accessible from repositories owned by the user
-'ismailnakkar'**. The calling repositories must be private too (or internal), and owned by the same account. The
-workflow reads no secret: Composer authenticates with the app's own `auth.json`.
-
 ## Testing this package
 
 `composer check` runs Pint, PHPStan and PHPUnit, the suite twice (`composer test:neighbours`): in file order and
-reversed, so a committed class runs both after and before a transactional neighbour. The suite needs a MariaDB server: `phpunit.xml` points at Sail's
-(`mariadb`, user `sail`) and the `testing_laravel_testing` schema, which Sail's user may create; exported `DB_*`
-variables win, as in CI.
+reversed, so a committed class runs both after and before a transactional neighbour. The suite needs a MariaDB 11.6+
+server: `phpunit.xml` points at Sail's (`mariadb`, user `sail`) and the `testing_laravel_testing` schema, which Sail's
+user may create; exported `DB_*` variables win, as in CI.
 
 ## Upgrading
 
-First release: nothing to upgrade from.
+### From 1.0
+
+- `ChecksTranslations` drops three hooks: `sourceLocale()` (the source is `en`), `langPath()` (the lang folder is the
+  app's `lang_path()`) and `translatedCodePaths()` (the scan reads `app`, `bootstrap/app.php`, `resources/views` and
+  `routes`). A class that overrode one deletes the override. The class extends the app's `TestCase`, as the lang folder
+  comes from the booted app.
+- `ChecksTranslations` now checks what it skipped, so a suite that passed may name new problems: keys and sentences in
+  `bootstrap/app.php` and `routes`, a group file only another language has, the framework's lines a language
+  translates, a double-quoted or concatenated `@lang()` key, and the keys in `$fail('…')->translate()` (a sentence
+  there is named by `test_member_facing_code_names_keys_not_sentences`). Fix the lines it names.
+- The CI workflow stops a hung job after 30 minutes (PHP) or 15 (the others): move the `uses:` ref to `@v2.0.0`.
+
+```bash
+composer require --dev ismailnakkar/laravel-testing:^2.0
+```
 
 ## Licence
 

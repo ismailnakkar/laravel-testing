@@ -2,4 +2,5 @@
 
 return [
     'required' => 'املأ :attribute.',
+    'attributes' => [],
 ];

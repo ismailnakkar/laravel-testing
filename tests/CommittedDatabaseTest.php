@@ -61,6 +61,22 @@ class CommittedDatabaseTest extends DatabaseTestCase
         $this->assertSame(3, DB::table('counters')->where('name', 'race')->value('value'));
     }
 
+    public function test_a_worker_pauses_while_it_holds_the_lock(): void
+    {
+        DB::table('counters')->insert(['name' => 'race']);
+
+        $locked = fn () => DB::transaction(function (): float {
+            DB::table('counters')->where('name', 'race')->lockForUpdate()->value('value');
+
+            return microtime(true);
+        });
+
+        [$first, $second] = $this->concurrently([$locked, $locked]);
+
+        // The later worker takes the lock only after the earlier one commits, then pauses itself.
+        $this->assertGreaterThanOrEqual(self::PAUSE_MICROSECONDS / 1_000_000, abs($first - $second));
+    }
+
     public function test_without_a_pause_the_workers_time_themselves(): void
     {
         $this->assertSame(['one', 'two'], $this->concurrently([fn () => 'one', fn () => 'two'], pauseAfter: null));
@@ -73,10 +89,7 @@ class CommittedDatabaseTest extends DatabaseTestCase
         [$default] = $this->concurrently([$setting]);
         [$asked] = $this->concurrently([$setting], snapshotIsolation: true);
 
-        if ($default === null) {
-            $this->markTestSkipped('This server has no innodb_snapshot_isolation (MySQL, or MariaDB before 11.6).');
-        }
-
+        $this->assertNotNull($default, 'This server has no innodb_snapshot_isolation: the suite needs MariaDB 11.6+.');
         $this->assertSame(['OFF', 'ON'], [$default, $asked]);
     }
 

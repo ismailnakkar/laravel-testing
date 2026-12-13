@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Testing;
 
-use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -19,6 +18,9 @@ trait FakesBreachList
     /** The range API takes the first five characters of a password's SHA-1 and answers the rest of each match. */
     private const int HASH_PREFIX_LENGTH = 5;
 
+    /** Above any threshold Password::uncompromised() takes. */
+    private const int TIMES_LEAKED = PHP_INT_MAX;
+
     /** @var list<string> SHA-1 hashes, uppercase as the list answers them. */
     private array $leakedHashes = [];
 
@@ -28,12 +30,12 @@ trait FakesBreachList
     {
         Http::fake(['api.pwnedpasswords.com/range/*' => function (Request $request) {
             if ($this->breachListDown) {
-                throw new ConnectionException('The breach list is down.');
+                return Http::failedConnection('The breach list is down.')($request);
             }
 
             return Http::response(collect($this->leakedHashes)
                 ->filter(fn (string $hash): bool => str_starts_with($hash, Str::afterLast($request->url(), '/')))
-                ->map(fn (string $hash): string => substr($hash, self::HASH_PREFIX_LENGTH).':1')
+                ->map(fn (string $hash): string => substr($hash, self::HASH_PREFIX_LENGTH).':'.self::TIMES_LEAKED)
                 ->implode("\n"));
         }]);
     }

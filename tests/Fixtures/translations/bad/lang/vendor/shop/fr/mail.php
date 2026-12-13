@@ -1,5 +1,5 @@
 <?php
 
 return [
-    'greeting' => 'Salut',
+    'greeting' => 'Salut :name',
 ];

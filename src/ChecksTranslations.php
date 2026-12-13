@@ -12,14 +12,6 @@ use Illuminate\Translation\Translator;
 use ReflectionClass;
 use Symfony\Component\Finder\Finder;
 
-/**
- * An app's translation checks, as PHPUnit tests on the class that uses this: every language holds every line of the
- * source language with the same placeholders, markup and plural branches; a package override rewords only lines the
- * package has; every key the code names exists; member-facing code names keys, as single-quoted literals, never
- * sentences; French keeps its no-break spaces and no other language holds one.
- *
- * The class says its languages in translationLocales(); every other hook has a default.
- */
 trait ChecksTranslations
 {
     /** `group.key` or `folder/group.nested.key`, as in lang/en/folder/group.php. */
@@ -31,8 +23,11 @@ trait ChecksTranslations
     /** The string literal passed first to __(), trans_choice() or @lang(), single- or double-quoted. */
     private const string TRANSLATION_CALL = '~(?:__|trans_choice|@lang)\(\s*(?:\'((?:\\\\.|[^\'\\\\])*)\'|"((?:\\\\.|[^"\\\\$])*)")~';
 
-    /** A key the literal scan cannot read: double-quoted, concatenated, or a validation $fail() translated later. */
-    private const string UNSCANNABLE_KEY = '/(?:__|trans_choice)\(\s*(?:"|\'[^\']*\'\s*\.)|\$fail\(\s*\'(?![a-z-]+\.[a-z0-9_.-]+\')[^\']*\'\s*\)\s*->translate\(/';
+    /** The string literal of a validation `$fail('…')->translate()`, which the translator reads later. */
+    private const string TRANSLATED_FAIL = '~\$fail\(\s*\'((?:\\\\.|[^\'\\\\])*)\'\s*\)\s*->translate\(~';
+
+    /** A key the literal scan cannot read: double-quoted or concatenated. */
+    private const string UNSCANNABLE_KEY = '/(?:__|trans_choice|@lang)\(\s*(?:"|\'[^\']*\'\s*\.)/';
 
     /** A plain space where French typography wants a no-break one: before ; ! ? » and a colon that starts no placeholder, after «. */
     private const string FRENCH_PLAIN_SPACE = '/ [;!?»]| :(?![a-zA-Z_])|« /u';
@@ -42,33 +37,22 @@ trait ChecksTranslations
     /** Enough counts to meet every plural form MessageSelector knows. */
     private const int PLURAL_PROBE_LIMIT = 200;
 
+    /** The language every other one is checked against, as the framework's own lines are. */
+    private const string SOURCE_LOCALE = 'en';
+
+    /** Where a fresh Laravel app keeps the code that names keys, from the project's root. */
+    private const array CODE_PATHS = ['app', 'bootstrap/app.php', 'resources/views', 'routes'];
+
     /** @var array<string, array<string, mixed>> */
     private array $translationFiles = [];
 
-    /** @return list<string> every language the app ships, the source language included */
+    /** @return list<string> every language the app ships, en included */
     abstract protected function translationLocales(): array;
-
-    /** The language every other one is checked against. */
-    protected function sourceLocale(): string
-    {
-        return 'en';
-    }
 
     /** The project's root: the Composer root package's directory. */
     protected function translationBasePath(): string
     {
         return (string) realpath(InstalledVersions::getRootPackage()['install_path']);
-    }
-
-    protected function langPath(): string
-    {
-        return $this->translationBasePath().'/lang';
-    }
-
-    /** @return list<string> directories and files, from the project's root, whose code is scanned for keys */
-    protected function translatedCodePaths(): array
-    {
-        return ['app', 'resources/views'];
     }
 
     /** @return list<string> paths, from the project's root, nobody but staff reads: they may hold plain sentences */
@@ -95,21 +79,10 @@ trait ChecksTranslations
         return [];
     }
 
-    /**
-     * Each translation namespace an override in lang/vendor names, and its package's lang directory. By default the
-     * booted app's translator says; a class without an app lists them.
-     *
-     * @return array<string, string>
-     */
+    /** @return array<string, string> each translation namespace an override in lang/vendor names, and its package's lang directory */
     protected function packageLangPaths(): array
     {
-        $container = Container::getInstance();
-
-        if (! $container->bound('translator')) {
-            $this->fail('No booted app to name the packages\' lang directories: extend the app\'s TestCase, or list them in packageLangPaths().');
-        }
-
-        return $container->make('translator')->getLoader()->namespaces();
+        return Container::getInstance()->make('translator')->getLoader()->namespaces();
     }
 
     public function test_every_language_has_every_source_line_with_the_same_placeholders_markup_and_plurals(): void
@@ -145,39 +118,45 @@ trait ChecksTranslations
     /** @return list<string> */
     protected function translationDrift(): array
     {
-        $source = $this->sourceLocale();
-        $sourceDirectory = $this->langPath().'/'.$source;
+        $source = self::SOURCE_LOCALE;
         $problems = [];
 
-        foreach ($this->phpFiles($sourceDirectory) as $sourceFile) {
-            $group = substr($sourceFile, strlen($sourceDirectory) + 1, -strlen('.php'));
-
+        foreach ($this->translationGroups() as $group) {
             if (in_array($group, $this->sourceOnlyGroups(), true)) {
                 continue;
             }
 
-            $sourceLines = $this->withoutIgnoredKeys($group, $this->lines($sourceFile));
+            $sourceFile = $this->langDirectory()."/{$source}/{$group}.php";
+            $frameworkFile = $this->frameworkLangPath()."/{$source}/{$group}.php";
+            $appSourceLines = is_file($sourceFile) ? $this->withoutIgnoredKeys($group, $this->lines($sourceFile)) : [];
+            // The source file may override only a few of the framework's lines; the rest are the framework's.
+            $sourceLines = array_replace(is_file($frameworkFile) ? $this->withoutIgnoredKeys($group, $this->lines($frameworkFile)) : [], $appSourceLines);
 
             foreach ($this->otherLocales() as $locale) {
-                $file = $this->langPath()."/{$locale}/{$group}.php";
+                $file = $this->langDirectory()."/{$locale}/{$group}.php";
 
                 if (! is_file($file)) {
-                    $problems[] = "{$this->relative($file)} is missing";
+                    if (is_file($sourceFile)) {
+                        $problems[] = "{$this->relative($file)} is missing";
+                    }
+
+                    continue;
+                }
+
+                if (! is_file($sourceFile) && ! is_file($frameworkFile)) {
+                    $problems[] = "{$this->relative($file)} is not in {$source}";
 
                     continue;
                 }
 
                 $lines = $this->withoutIgnoredKeys($group, $this->lines($file));
 
-                foreach (array_keys(array_diff_key($sourceLines, $lines)) as $key) {
+                foreach (array_keys(array_diff_key($appSourceLines, $lines)) as $key) {
                     $problems[] = "{$this->relative($file)}: [{$key}] is missing";
                 }
 
-                // The source file may override only a few of the framework's lines; the rest are the framework's.
                 foreach (array_keys(array_diff_key($lines, $sourceLines)) as $key) {
-                    if (! $this->sourceHas($group, (string) $key)) {
-                        $problems[] = "{$this->relative($file)}: [{$key}] is not in {$source}";
-                    }
+                    $problems[] = "{$this->relative($file)}: [{$key}] is not in {$source}";
                 }
 
                 $problems = [...$problems, ...$this->lineDrift($sourceLines, $lines, $locale, $this->relative($file))];
@@ -192,11 +171,6 @@ trait ChecksTranslations
     {
         $problems = [];
         $overrides = $this->overrideFiles();
-
-        if ($overrides === []) {
-            return [];
-        }
-
         $packages = $this->packageLangPaths();
 
         foreach ($overrides as [$namespace, $locale, $group, $file]) {
@@ -213,7 +187,7 @@ trait ChecksTranslations
                 $problems[] = "{$this->relative($file)}: [{$key}] is not a line of {$namespace}::{$group}";
             }
 
-            if ($locale !== $this->sourceLocale()) {
+            if ($locale !== self::SOURCE_LOCALE) {
                 // A translation follows the source the app reads: the package's, with the app's rewording over it.
                 $problems = [...$problems, ...$this->lineDrift($this->packageLines($namespace, $group, withOverride: true), $lines, $locale, $this->relative($file))];
 
@@ -232,7 +206,7 @@ trait ChecksTranslations
             }
 
             foreach ($this->otherLocales() as $other) {
-                $translated = $this->langPath()."/vendor/{$namespace}/{$other}/{$group}.php";
+                $translated = $this->langDirectory()."/vendor/{$namespace}/{$other}/{$group}.php";
                 $theirs = is_file($translated) ? $this->lines($translated) : [];
 
                 foreach (array_keys(array_diff_key($lines, $theirs)) as $key) {
@@ -251,7 +225,7 @@ trait ChecksTranslations
 
         // A plain word naming a group file is that whole group, as an array, on a case-insensitive disk (macOS).
         $groups = array_unique(array_map(fn (string $file): string => strtolower(basename($file, '.php')), [
-            ...(glob($this->langPath().'/*/*.php') ?: []),
+            ...(glob($this->langDirectory().'/*/*.php') ?: []),
             ...(glob($this->frameworkLangPath().'/en/*.php') ?: []),
         ]));
 
@@ -309,7 +283,7 @@ trait ChecksTranslations
 
         foreach ($this->translationLocales() as $locale) {
             $files = [
-                ...$this->phpFiles($this->langPath().'/'.$locale),
+                ...$this->phpFiles($this->langDirectory().'/'.$locale),
                 ...array_column(array_filter($this->overrideFiles(), fn (array $override): bool => $override[1] === $locale), 3),
             ];
 
@@ -343,14 +317,19 @@ trait ChecksTranslations
         foreach (array_intersect_key($lines, $sourceLines) as $key => $line) {
             $source = $sourceLines[$key];
 
+            // Arr::dot() keeps an empty group as a key, as the framework's validation.attributes: no line to compare.
+            if ($line === [] && $source === []) {
+                continue;
+            }
+
             if (! is_string($line) || trim($line) === '') {
                 $problems[] = "{$where}: [{$key}] is empty";
             } elseif (! is_string($source)) {
-                $problems[] = "{$where}: [{$key}] is a line where {$this->sourceLocale()} has a group";
+                $problems[] = "{$where}: [{$key}] is a line where ".self::SOURCE_LOCALE.' has a group';
             } elseif ($this->placeholders($line) !== $this->placeholders($source)) {
-                $problems[] = "{$where}: [{$key}] has other placeholders than {$this->sourceLocale()}";
+                $problems[] = "{$where}: [{$key}] has other placeholders than ".self::SOURCE_LOCALE;
             } elseif ($this->tags($line) !== $this->tags($source)) {
-                $problems[] = "{$where}: [{$key}] has other markup than {$this->sourceLocale()}";
+                $problems[] = "{$where}: [{$key}] has other markup than ".self::SOURCE_LOCALE;
             } elseif (! $this->hasPluralBranches($line, $source, $locale)) {
                 $problems[] = "{$where}: [{$key}] has other plural branches than {$locale} takes";
             }
@@ -401,7 +380,9 @@ trait ChecksTranslations
 
     private function sourceHas(string $group, string $key): bool
     {
-        foreach ([$this->langPath()."/{$this->sourceLocale()}/{$group}.php", $this->frameworkLangPath()."/{$this->sourceLocale()}/{$group}.php"] as $file) {
+        foreach ([$this->langDirectory(), $this->frameworkLangPath()] as $directory) {
+            $file = $directory.'/'.self::SOURCE_LOCALE."/{$group}.php";
+
             // A key may name a whole subtree, which __() hands back as an array.
             if (is_file($file) && array_any(array_keys($this->lines($file)), fn (int|string $line): bool => $line === $key || str_starts_with((string) $line, "{$key}."))) {
                 return true;
@@ -418,11 +399,11 @@ trait ChecksTranslations
      */
     private function packageLines(string $namespace, string $group, bool $withOverride): array
     {
-        $directories = [$this->packageLangPaths()[$namespace] ?? null, ...($withOverride ? [$this->langPath()."/vendor/{$namespace}"] : [])];
+        $directories = [$this->packageLangPaths()[$namespace] ?? null, ...($withOverride ? [$this->langDirectory()."/vendor/{$namespace}"] : [])];
         $lines = [];
 
         foreach (array_filter($directories) as $directory) {
-            $file = "{$directory}/{$this->sourceLocale()}/{$group}.php";
+            $file = "{$directory}/".self::SOURCE_LOCALE."/{$group}.php";
 
             if (is_file($file)) {
                 $lines = array_replace($lines, $this->lines($file));
@@ -436,7 +417,7 @@ trait ChecksTranslations
     private function overrideFiles(): array
     {
         $overrides = [];
-        $vendor = $this->langPath().'/vendor';
+        $vendor = $this->langDirectory().'/vendor';
 
         foreach ($this->phpFiles($vendor) as $file) {
             $parts = explode('/', substr($file, strlen($vendor) + 1, -strlen('.php')), 3);
@@ -449,10 +430,29 @@ trait ChecksTranslations
         return $overrides;
     }
 
+    /** @return list<string> every group any language holds, `folder/group` for a nested one, sorted */
+    private function translationGroups(): array
+    {
+        $groups = [];
+
+        foreach ($this->translationLocales() as $locale) {
+            $directory = $this->langDirectory().'/'.$locale;
+
+            foreach ($this->phpFiles($directory) as $file) {
+                $groups[] = substr($file, strlen($directory) + 1, -strlen('.php'));
+            }
+        }
+
+        $groups = array_values(array_unique($groups));
+        sort($groups);
+
+        return $groups;
+    }
+
     /** @return list<string> */
     private function otherLocales(): array
     {
-        return array_values(array_diff($this->translationLocales(), [$this->sourceLocale()]));
+        return array_values(array_diff($this->translationLocales(), [self::SOURCE_LOCALE]));
     }
 
     /**
@@ -482,20 +482,28 @@ trait ChecksTranslations
     /** @return list<string> */
     private function literals(string $source): array
     {
-        preg_match_all(self::TRANSLATION_CALL, $source, $matches);
+        preg_match_all(self::TRANSLATION_CALL, $source, $calls);
+        preg_match_all(self::TRANSLATED_FAIL, $source, $fails);
 
-        return array_map(
-            fn (string $single, string $double): string => stripcslashes($single !== '' ? $single : $double),
-            $matches[1],
-            $matches[2],
-        );
+        return [
+            ...array_map(
+                fn (string $single, string $double): string => stripcslashes($single !== '' ? $single : $double),
+                $calls[1],
+                $calls[2],
+            ),
+            ...array_map(stripcslashes(...), $fails[1]),
+        ];
     }
 
-    /** @return list<string> */
+    /** @return list<string> each name once, in the case Laravel fills :Name and :NAME from */
     private function placeholders(string $line): array
     {
         preg_match_all('~:[a-zA-Z_]+~', $line, $matches);
-        $names = array_values(array_unique($matches[0]));
+        $names = array_values(array_unique(array_map(function (string $placeholder): string {
+            $name = substr($placeholder, 1);
+
+            return ':'.(strtoupper($name) === $name ? strtolower($name) : lcfirst($name));
+        }, $matches[0])));
         sort($names);
 
         return $names;
@@ -521,7 +529,7 @@ trait ChecksTranslations
     {
         $files = [];
 
-        foreach ($this->translatedCodePaths() as $path) {
+        foreach (self::CODE_PATHS as $path) {
             $absolute = $this->translationBasePath().'/'.$path;
             $files = [...$files, ...(is_file($absolute) ? [$absolute] : $this->phpFiles($absolute))];
         }
@@ -546,6 +554,15 @@ trait ChecksTranslations
         }
 
         return array_keys(iterator_to_array(Finder::create()->files()->in($directory)->name('*.php')->sortByName()));
+    }
+
+    private function langDirectory(): string
+    {
+        if (! Container::getInstance()->bound('path.lang')) {
+            $this->fail('No booted app to name its lang_path(): extend the app\'s TestCase.');
+        }
+
+        return lang_path();
     }
 
     private function frameworkLangPath(): string

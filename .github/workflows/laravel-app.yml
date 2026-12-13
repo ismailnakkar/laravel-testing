@@ -1,12 +1,4 @@
-# One Laravel app's CI, called from the app's own workflow (see the README's "CI workflow"):
-#
-#   jobs:
-#     ci:
-#       uses: ismailnakkar/laravel-testing/.github/workflows/laravel-app.yml@v1.0.0
-#       with: {...}
-#
-# Its jobs run on the caller's repository and commit. Every action is pinned to a full commit SHA, its release in a
-# comment, as the apps pinned them.
+# Each action is pinned to a full commit SHA, its release in a comment: the jobs read the app's Composer and npm tokens.
 name: Laravel app
 
 on:
@@ -69,6 +61,7 @@ jobs:
   php:
     name: PHP
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     services:
       # Root access: the suite migrates its own schemas beside `testing`.
@@ -153,7 +146,7 @@ jobs:
           php artisan key:generate --force
           php artisan test --order-by=random
 
-      # A duplicate route name or a closure route fails here, not at the deploy's route:cache.
+      # A duplicate route name fails here, not at the deploy's route:cache.
       - name: Route cache builds
         run: |
           php artisan route:cache
@@ -162,6 +155,7 @@ jobs:
   frontend:
     name: Frontend
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -212,6 +206,7 @@ jobs:
     name: Obfuscator build
     if: inputs.obfuscator-names != ''
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

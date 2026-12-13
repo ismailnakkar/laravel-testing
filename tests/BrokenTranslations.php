@@ -7,7 +7,7 @@ namespace Testing\Tests;
 use PHPUnit\Framework\TestCase;
 use Testing\ChecksTranslations;
 
-/** An app that fails every check, with no booted app: the hooks say it all. Not a test itself (no Test suffix). */
+/** An app that fails every check, run in TranslationProblemsTest's app. Not a test itself (no Test suffix). */
 class BrokenTranslations extends TestCase
 {
     use ChecksTranslations {
@@ -19,7 +19,7 @@ class BrokenTranslations extends TestCase
         spacingProblems as public;
     }
 
-    private const string APP = __DIR__.'/Fixtures/translations/bad';
+    public const string APP = __DIR__.'/Fixtures/translations/bad';
 
     protected function translationLocales(): array
     {

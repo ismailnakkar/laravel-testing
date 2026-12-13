@@ -6,7 +6,7 @@ namespace Testing\Tests;
 
 use Testing\ChecksTranslations;
 
-/** The checks themselves, run over an app that passes every one; its package namespace comes from the translator. */
+/** The checks themselves, run over an app that passes every one; its lang folder is lang_path(), not lang at its root. */
 class ChecksTranslationsTest extends TestCase
 {
     use ChecksTranslations;
@@ -17,6 +17,7 @@ class ChecksTranslationsTest extends TestCase
     {
         parent::defineEnvironment($app);
 
+        $app->useLangPath(self::APP.'/resources/lang');
         $app['translator']->addNamespace('shop', self::APP.'/packages/shop/lang');
     }
 

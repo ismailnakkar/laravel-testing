@@ -9,4 +9,5 @@ return [
     'nested' => [
         'deep' => 'Deep',
     ],
+    'empty' => [],
 ];
