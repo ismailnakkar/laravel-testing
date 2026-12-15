@@ -1,0 +1,21 @@
+# The PHPStan settings every app shares, as it shares pint.json: the app's phpstan.neon includes this file and keeps its
+# own paths, baseline and anything stricter. PHPStan would read a relative path here from this file's folder, so the one
+# path it holds starts at PHPStan's own (%rootDir%, vendor/phpstan/phpstan): Larastan beside it, which requires it.
+includes:
+    - %rootDir%/../../larastan/larastan/extension.neon
+
+parameters:
+    level: 5
+
+    # casts() is declared `: array`, so its return type alone carries no cast: Larastan reads the method's body.
+    parseModelCastsMethod: true
+
+    ignoreErrors:
+        # Mockery spying on a facade (Log::spy(), then Log::shouldHaveReceived()) and the Queue fake's pushed(): real at
+        # runtime, invisible to the facade's static signature. In the app's tests/ (PHPStan runs from the app's root),
+        # and never named unmatched in an app without them.
+        -
+            identifier: staticMethod.notFound
+            message: '#Call to an undefined static method .*::(shouldHaveReceived|shouldReceive|pushed)\(\)#'
+            path: %currentWorkingDirectory%/tests/*
+            reportUnmatched: false

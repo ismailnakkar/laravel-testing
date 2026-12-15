@@ -1,0 +1,9 @@
+# An app's own file, as the README shows it: PhpstanPresetTest copies the app into a folder with a vendor folder.
+includes:
+    - vendor/ismailnakkar/laravel-testing/phpstan-app.neon
+
+parameters:
+    paths:
+        - app
+        - tests
+    tmpDir: cache

@@ -5,7 +5,7 @@ parameters:
     level: 8
     paths:
         - src
-        # A trait is analysed only where a class uses it: the tests use all three.
+        # A trait is analysed only where a class uses it: the tests use each one.
         - tests
     excludePaths:
         - tests/Fixtures

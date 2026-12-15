@@ -1,13 +1,15 @@
 {
     "name": "ismailnakkar/laravel-testing",
-    "description": "Shared dev tooling for Laravel apps and packages: committed-database race tests, a fake breach list, translation checks, one Pint rule set and one reusable CI workflow.",
+    "description": "Shared dev tooling for Laravel apps and packages: a test database per process, committed-database race tests, a fake breach list, a scripted SMTP server, translation and inline-script checks, one Pint rule set, one PHPStan preset and one reusable CI workflow.",
     "keywords": [
         "laravel",
         "testing",
         "phpunit",
         "pint",
         "translations",
-        "concurrency"
+        "concurrency",
+        "phpstan",
+        "smtp"
     ],
     "homepage": "https://github.com/ismailnakkar/laravel-testing",
     "license": "MIT",
@@ -24,7 +26,8 @@
     "require": {
         "php": "^8.4",
         "laravel/framework": "^13.0",
-        "phpunit/phpunit": "^12.5.8 || ^13.0"
+        "phpunit/phpunit": "^12.5.8 || ^13.0",
+        "symfony/mailer": "^7.4 || ^8.0"
     },
     "require-dev": {
         "ext-pcntl": "*",
@@ -38,9 +41,13 @@
         "laravel/pint": "^1.32",
         "orchestra/testbench": "^11.0"
     },
+    "conflict": {
+        "larastan/larastan": "<3.9"
+    },
     "suggest": {
         "ext-pcntl": "UsesCommittedDatabase::concurrently() forks its workers",
-        "ext-posix": "UsesCommittedDatabase::concurrently() ends each worker with SIGKILL"
+        "ext-posix": "UsesCommittedDatabase::concurrently() ends each worker with SIGKILL",
+        "larastan/larastan": "phpstan-app.neon includes its extension"
     },
     "autoload": {
         "psr-4": {

@@ -2,10 +2,15 @@
 
 Dev tooling shared by Laravel apps and packages, for `require-dev` only:
 
+- `Testing\IsolatesTestDatabase`: a database per test process, and no test run on a database outside the `testing`
+  family.
 - `Testing\UsesCommittedDatabase`: tests whose forked workers race on real, committed rows.
 - `Testing\FakesBreachList`: the breach list `Password::uncompromised()` asks, faked for every test.
+- `Testing\ScriptedSmtpStream`: an SMTP server that answers from a script, for Symfony's real SMTP client.
 - `Testing\ChecksTranslations`: an app's translation checks as ready-made PHPUnit tests.
+- `Testing\ChecksInlineScripts`: no JavaScript written into a view, as a ready-made PHPUnit test.
 - `pint.json`: one Pint rule set an app extends.
+- `phpstan-app.neon`: one PHPStan preset an app includes.
 - `.github/workflows/laravel-app.yml`: one reusable CI workflow for an app.
 
 Stable: within a major it grows only by addition. A rule, check or CI step stricter than this README describes is a
@@ -16,11 +21,55 @@ major release, as it can fail a suite that passed; a fix that makes one do what 
 Needs PHP 8.4+, Laravel 13 and PHPUnit 12.5.8+.
 
 ```bash
-composer require --dev ismailnakkar/laravel-testing:^2.0
+composer require --dev ismailnakkar/laravel-testing:^2.1
 ```
 
+`IsolatesTestDatabase` needs a MariaDB or MySQL user that may create and drop the `testing%` databases (Sail's may).
 `UsesCommittedDatabase::concurrently()` also needs the `pcntl` and `posix` extensions (CLI only, as in Sail's image)
 and a database server: MariaDB or MySQL, since forked workers can't share SQLite's in-memory database.
+
+## IsolatesTestDatabase
+
+```php
+use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
+use Testing\IsolatesTestDatabase;
+
+abstract class TestCase extends BaseTestCase
+{
+    use IsolatesTestDatabase;
+}
+```
+
+Two runs against one server (a terminal and an editor, two worktrees) would each `migrate:fresh` the other's tables
+mid-test. With the trait, each test process runs on a database of its own, `<name>_<pid>` beside the configured
+`<name>`:
+
+- Before the first test app of the process boots, a probe app reads the test connection and is thrown away. Its
+  database must be in the `testing` family (`testing`, `testing2`, `testing_ci`; SQLite's file name, or `:memory:`),
+  else `Testing\UnsafeTestDatabase` stops the run before anything is made: an exported `DB_DATABASE` or a cached config
+  never lets `migrate:fresh` empty the app's own database.
+- It makes `<name>_<pid>` if missing (the connection's charset and collation) through a connection of its own on no
+  database, so `<name>` itself need not exist, and writes it to `DB_DATABASE` (`putenv()`, `$_ENV` and `$_SERVER`). Every
+  test app the process boots reads it there through `config/database.php`'s `env('DB_DATABASE')`.
+- Every test app is checked again: refused outside the family, and refused on any other database than the one made (a
+  cached config, a connection that doesn't read `env('DB_DATABASE')`), which would share one database between runs.
+- The process that made the database drops it when it ends. A fork never does, though it inherits the shutdown hook
+  (`UsesCommittedDatabase`'s workers end with `SIGKILL` anyway). A failed drop is printed to STDERR, never thrown.
+- A run killed outright leaves its database behind; the next run on that pid takes it over, and `migrate:fresh`
+  rebuilds it. Pids repeat across containers: runs from two containers on one server want a `TEST_TOKEN` each.
+
+Tokens and parallel runs:
+
+- `TEST_TOKEN` set (a paratest worker outside Laravel's runner, a CI shard): the database is `<name>_<TEST_TOKEN>`,
+  letters, digits and underscores kept.
+- `php artisan test --parallel`: Laravel's own `TestDatabases` gives each worker `<name>_test_<token>`, so the trait
+  makes nothing and only guards. Those databases are Laravel's: kept for the next parallel run unless it is given
+  `--drop-databases`, rebuilt with `--recreate-databases`.
+- `php artisan test --parallel --without-databases`: Laravel makes none, so the trait makes `<name>_<token>` per worker.
+
+MariaDB and MySQL are isolated, an in-memory SQLite database is left as it is (it is the process's own), and any other
+driver is refused unless Laravel's `--parallel` isolates it. The trait overrides `createApplication()`, around the
+parent's (Laravel's `bootstrap/app.php`, or Testbench's app): the base test case defines none of its own.
 
 ## UsesCommittedDatabase
 
@@ -81,6 +130,29 @@ no request leaves the suite, and the list holds only the passwords a test leaks.
 $this->leakPassword('correct horse battery staple'); // Password::uncompromised() now refuses it
 $this->takeBreachListDown();                          // the API's requests throw a ConnectionException
 ```
+
+## ScriptedSmtpStream
+
+Symfony's real SMTP client, talking to a server that greets, takes `HELO`, answers each command with the next scripted
+reply, then `221` to `QUIT`: a test sees what the app does with a server's answer (a refused address, say) without a
+socket.
+
+```php
+use Illuminate\Support\Facades\Mail;
+use Symfony\Component\Mailer\Transport\Smtp\SmtpTransport;
+use Testing\ScriptedSmtpStream;
+
+config(['mail.default' => 'scripted', 'mail.mailers.scripted' => ['transport' => 'scripted']]);
+
+// MAIL FROM, RCPT TO, then the RSET after the refusal. A second mail would find no reply left.
+Mail::extend('scripted', fn (): SmtpTransport => new SmtpTransport(new ScriptedSmtpStream([
+    '250 sender ok',
+    '550 Invalid recipient address.',
+    '250 reset',
+])));
+```
+
+`SmtpTransport` only: `EsmtpTransport` needs a socket stream.
 
 ## ChecksTranslations
 
@@ -144,6 +216,45 @@ The checks read files, but take the lang folder from the booted app: the class e
 booted app, the test says so. The problem finders behind the tests (`translationDrift()`, `packageOverrideDrift()`,
 `unknownKeys()`, `sentencesInCode()`, `unscannableKeys()`, `spacingProblems()`) are protected, for a test of its own.
 
+## ChecksInlineScripts
+
+Page script lives in script files: a view passes values through `data-*` attributes and loads its module. The check is
+one PHPUnit test on the class that uses the trait, `test_no_view_carries_inline_javascript_beyond_the_kept_pieces`,
+which fails on any view that holds more than its kept list says, or less, naming each:
+
+| Kind (`Testing\InlineScript`)       | Counts                                                                    |
+|-------------------------------------|---------------------------------------------------------------------------|
+| `scriptElement`, `inline <script>`  | a `<script>` with a body: no `src`, no JSON-LD                            |
+| `handlerAttribute`, `on* attribute` | an event-handler attribute, quoted or not (`onchange=this.form.submit()`) |
+| `javaScriptUrl`, `javascript: URL`  | a `javascript:` URL                                                       |
+
+A Blade comment (`{{-- … --}}`) may name any of them.
+
+```php
+use Testing\ChecksInlineScripts;
+use Testing\InlineScript;
+
+class InlineScriptTest extends TestCase
+{
+    use ChecksInlineScripts;
+
+    protected function keptInlineScripts(): array
+    {
+        return [
+            'layouts/links.blade.php' => [InlineScript::scriptElement->value => 1], // the frame-buster
+        ];
+    }
+}
+```
+
+| Hook                      | Default                                               | Says                                                                                     |
+|---------------------------|-------------------------------------------------------|------------------------------------------------------------------------------------------|
+| `keptInlineScripts()`     | `[]`                                                  | the pieces kept on purpose: how many of each kind, by the view's path from its directory |
+| `inlineScriptViewPaths()` | the view finder's paths (`resources/views` in an app) | the directories whose files are views                                                    |
+
+The default view paths come from the booted app: the class extends the app's `TestCase`. The finder behind the test,
+`inlineScripts()`, is protected, for a test of its own.
+
 ## Pint
 
 `pint.json` is Pint's `laravel` preset, which a fresh Laravel app runs, plus one rule: global classes are imported
@@ -160,6 +271,31 @@ booted app, the test says so. The problem finders behind the tests (`translation
 Pint merges the two with `array_replace_recursive()`, one level only: the app keeps its own finder options (`exclude`,
 `notName`, `notPath`), which this file never sets, as a list from both would be merged by index. A rule the app sets
 replaces this file's.
+
+## PHPStan
+
+`phpstan-app.neon` is what an app's PHPStan shares: Larastan's extension, level 5, `parseModelCastsMethod` (Larastan
+reads each model's `casts()` body, which its `: array` return type alone doesn't carry), and one ignore: Mockery's
+calls on a facade (`Log::shouldHaveReceived()`, `Queue::pushed()`) in the app's `tests/`, never named unmatched in an
+app that has none. An app's `phpstan.neon` includes it in place of Larastan's extension, which may be included only
+once, and keeps its own paths, baseline and anything stricter (a higher level wins):
+
+```neon
+includes:
+    - vendor/ismailnakkar/laravel-testing/phpstan-app.neon
+    - phpstan-baseline.neon
+
+parameters:
+    paths:
+        - app
+        - database
+        - routes
+        - tests
+```
+
+PHPStan reads a relative path in an included file from that file's folder, so the preset holds none of the app's: it
+finds Larastan beside PHPStan (`%rootDir%`), and scopes the ignore to `tests/` under the directory PHPStan runs from, the
+app's root. Needs Larastan 3.9+ in `require-dev` (Composer refuses an older one beside this package).
 
 ## CI workflow
 
@@ -195,7 +331,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: ismailnakkar/laravel-testing/.github/workflows/laravel-app.yml@v2.0.0
+    uses: ismailnakkar/laravel-testing/.github/workflows/laravel-app.yml@v2.1.0
     with:
       mariadb-version: '12.3'
       redis: true
@@ -230,9 +366,19 @@ Pin the ref to a release tag (tags never move) or to its commit SHA.
 `composer check` runs Pint, PHPStan and PHPUnit, the suite twice (`composer test:neighbours`): in file order and
 reversed, so a committed class runs both after and before a transactional neighbour. The suite needs a MariaDB 11.6+
 server: `phpunit.xml` points at Sail's (`mariadb`, user `sail`) and the `testing_laravel_testing` schema, which Sail's
-user may create; exported `DB_*` variables win, as in CI.
+user may create; exported `DB_*` variables win, as in CI. `IsolatesTestDatabase`'s tests make and drop
+`testing_laravel_testing_*` databases, run whole suites in processes of their own, and run PHPStan on a fixture app.
 
 ## Upgrading
+
+### From 2.0
+
+Nothing changes for a suite that passed: `IsolatesTestDatabase`, `ScriptedSmtpStream`, `ChecksInlineScripts` and
+`phpstan-app.neon` are new and opt-in. Composer now refuses Larastan below 3.9 beside this package.
+
+```bash
+composer require --dev ismailnakkar/laravel-testing:^2.1
+```
 
 ### From 1.0
 
