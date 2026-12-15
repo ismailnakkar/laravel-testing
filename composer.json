@@ -1,6 +1,6 @@
 {
     "name": "ismailnakkar/laravel-testing",
-    "description": "Shared dev tooling for Laravel apps and packages: a test database per process, committed-database race tests, a fake breach list, a scripted SMTP server, translation and inline-script checks, one Pint rule set, one PHPStan preset and one reusable CI workflow.",
+    "description": "Shared dev tooling for Laravel apps and packages: a test database per process, committed-database race tests, a fake breach list, a scripted SMTP server, translation and inline-script checks, a duplicate-id assertion, one Pint rule set, one PHPStan preset and one reusable CI workflow.",
     "keywords": [
         "laravel",
         "testing",
@@ -25,8 +25,9 @@
     },
     "require": {
         "php": "^8.4",
-        "laravel/framework": "^13.0",
-        "phpunit/phpunit": "^12.5.8 || ^13.0",
+        "ext-dom": "*",
+        "laravel/framework": "^13.23",
+        "phpunit/phpunit": "^13.3",
         "symfony/mailer": "^7.4 || ^8.0"
     },
     "require-dev": {

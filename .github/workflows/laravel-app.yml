@@ -38,9 +38,9 @@ on:
         default: npx vite build
       obfuscator-names:
         description: >-
-          Space-separated identifiers that must not be readable in public/build/assets/*.js after a build with
-          OBFUSCATOR_ENABLE=true. Setting it turns on the obfuscator job, which also checks that
-          @ismailnakkar/vite-obfuscator logged that it ran.
+          Space-separated identifiers that must not be readable in any .js file under public/build/assets, nested
+          folders included, after a build with OBFUSCATOR_ENABLE=true. Setting it turns on the obfuscator job, which
+          also checks that @ismailnakkar/vite-obfuscator logged that it ran.
         type: string
         default: ''
       obfuscator-boundary-entry:
@@ -250,16 +250,21 @@ jobs:
       - name: Assert the build is obfuscated
         env:
           NAMES: ${{ inputs.obfuscator-names }}
+          ASSETS: public/build/assets
         run: |
           if ! grep -q 'Obfuscating' "$RUNNER_TEMP/obfuscator-build.log"; then
             echo "::error::the build log has no Obfuscating line - the plugin never engaged"
             exit 1
           fi
+          # Recursive: Vite may nest chunks in folders under assets. grep exits 0 on a hit, 1 on none, 2 on an error.
           for name in $NAMES; do
-            if grep -l -- "$name" public/build/assets/*.js; then
-              echo "::error::$name is readable in a built chunk - the obfuscator did not run"
-              exit 1
-            fi
+            status=0
+            grep -rlF --include='*.js' -- "$name" "$ASSETS" || status=$?
+            case $status in
+              0) echo "::error::$name is readable in a built chunk - the obfuscator did not run"; exit 1 ;;
+              1) ;;
+              *) echo "::error::$ASSETS could not be searched for $name"; exit 1 ;;
+            esac
           done
           echo "the plugin engaged and no listed identifier is readable in any built chunk"
 

@@ -34,7 +34,7 @@ class IsolatedDatabaseTest extends DatabaseTestCase
 
         try {
             $this->expectException(UnsafeTestDatabase::class);
-            $this->expectExceptionMessage("reads `testing_elsewhere`, not `{$isolated}`");
+            $this->expectExceptionMessageIsOrContains("reads `testing_elsewhere`, not `{$isolated}`");
 
             TestDatabase::check($this->app ?? $this->fail('No app.'));
         } finally {

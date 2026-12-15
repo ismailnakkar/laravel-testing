@@ -9,6 +9,7 @@ Dev tooling shared by Laravel apps and packages, for `require-dev` only:
 - `Testing\ScriptedSmtpStream`: an SMTP server that answers from a script, for Symfony's real SMTP client.
 - `Testing\ChecksTranslations`: an app's translation checks as ready-made PHPUnit tests.
 - `Testing\ChecksInlineScripts`: no JavaScript written into a view, as a ready-made PHPUnit test.
+- `Testing\ChecksDuplicateIds`: an assertion that no id names two elements of a page.
 - `pint.json`: one Pint rule set an app extends.
 - `phpstan-app.neon`: one PHPStan preset an app includes.
 - `.github/workflows/laravel-app.yml`: one reusable CI workflow for an app.
@@ -18,10 +19,10 @@ major release, as it can fail a suite that passed; a fix that makes one do what 
 
 ## Install
 
-Needs PHP 8.4+, Laravel 13 and PHPUnit 12.5.8+.
+Needs PHP 8.4+, Laravel 13.23+ and PHPUnit 13.3+.
 
 ```bash
-composer require --dev ismailnakkar/laravel-testing:^2.1
+composer require --dev ismailnakkar/laravel-testing:^2.2
 ```
 
 `IsolatesTestDatabase` needs a MariaDB or MySQL user that may create and drop the `testing%` databases (Sail's may).
@@ -255,6 +256,43 @@ class InlineScriptTest extends TestCase
 The default view paths come from the booted app: the class extends the app's `TestCase`. The finder behind the test,
 `inlineScripts()`, is protected, for a test of its own.
 
+## ChecksDuplicateIds
+
+An id names one element: a second one breaks `<label for>`, `aria-labelledby` and `aria-describedby`, `#fragment` links
+and `getElementById()`, which all find the first. The trait, on the app's `TestCase` (any PHPUnit test case: it needs
+no app), gives every test `assertNoDuplicateIds()`, which fails naming each id the page holds more than once and how
+many times, in the order the page first uses them:
+
+```php
+use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
+use Testing\ChecksDuplicateIds;
+
+abstract class TestCase extends BaseTestCase
+{
+    use ChecksDuplicateIds;
+}
+```
+
+```php
+$this->assertNoDuplicateIds($this->get(route('settings'))->assertOk());
+$this->assertNoDuplicateIds($this->blade('<x-password-card />'));
+// Each id names one element; these name more than one: "password" (2 times).
+```
+
+It takes a `TestResponse` (a streamed one read through `streamedContent()`), a rendered view or component, or any
+`Stringable` or string of markup, and parses it with PHP's HTML5 parser (`Dom\HTMLDocument`), as a browser builds the
+page:
+
+- Ids are compared exactly: `password` and `Password` are two ids, as in HTML.
+- An empty `id=""` names nothing (`getElementById('')` finds no element) and is skipped.
+- A `<template>`'s content is not part of the page until a script clones it, so its ids are not counted. A script that
+  stamps one in is the script's test.
+- SVG and MathML ids share the page's: an inline `<symbol id="icon">` beside an `<img id="icon">` is named. So does
+  `<noscript>` content, which a visitor without script gets.
+- Markup that starts with a table part (`<tr>`, `<td>`, `<th>`, `<thead>`, `<tbody>`, `<tfoot>`, `<caption>`, `<col>`,
+  `<colgroup>`), such as a component that renders a row, is parsed inside a `<table>`: as a page, the parser drops those
+  tags outside a table, ids and all.
+
 ## Pint
 
 `pint.json` is Pint's `laravel` preset, which a fresh Laravel app runs, plus one rule: global classes are imported
@@ -306,8 +344,8 @@ app's root. Needs Larastan 3.9+ in `require-dev` (Composer refuses an older one 
 - Frontend: `npm audit --audit-level=high`, `npm run typecheck`, `npm run lint` and `npm run test:js`.
 - Obfuscator build, opt-in: a build with `OBFUSCATOR_ENABLE=true` must log
   [`@ismailnakkar/vite-obfuscator`](https://github.com/ismailnakkar/vite-obfuscator)'s `Obfuscating` line and leave
-  none of the listed identifiers readable; with a boundary entry and module, importing that module outside the island
-  must fail the build at the plugin's guard.
+  none of the listed identifiers readable in any `.js` file under `public/build/assets`, nested folders included; with
+  a boundary entry and module, importing that module outside the island must fail the build at the plugin's guard.
 
 Every job checks the app out without `.env.prod` and keeps the token out of the workspace (`persist-credentials: false`,
 setup-php's `github-token: ''`); every action is pinned to a full commit SHA. The app needs the npm scripts `typecheck`,
@@ -331,7 +369,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: ismailnakkar/laravel-testing/.github/workflows/laravel-app.yml@v2.1.0
+    uses: ismailnakkar/laravel-testing/.github/workflows/laravel-app.yml@v2.2.0
     with:
       mariadb-version: '12.3'
       redis: true
@@ -370,6 +408,18 @@ user may create; exported `DB_*` variables win, as in CI. `IsolatesTestDatabase`
 `testing_laravel_testing_*` databases, run whole suites in processes of their own, and run PHPStan on a fixture app.
 
 ## Upgrading
+
+### From 2.1
+
+- The package needs Laravel 13.23+ and PHPUnit 13.3+: an app on an older Laravel or PHPUnit moves up first.
+- `ChecksDuplicateIds` is new and opt-in.
+- The CI workflow's obfuscator job now searches every `.js` file under `public/build/assets`, nested folders included:
+  an app whose Vite build nests its chunks had them skipped. Move the `uses:` ref to `@v2.2.0`; a nested chunk that
+  shows a listed identifier now fails the job.
+
+```bash
+composer require --dev ismailnakkar/laravel-testing:^2.2
+```
 
 ### From 2.0
 

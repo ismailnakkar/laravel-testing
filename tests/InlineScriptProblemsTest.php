@@ -29,7 +29,7 @@ class InlineScriptProblemsTest extends TestCase
         $views->kept = array_slice(self::FOUND, 1);
 
         $this->expectException(AssertionFailedError::class);
-        $this->expectExceptionMessage('Move it to a script file, or add it to keptInlineScripts() with its reason.');
+        $this->expectExceptionMessageIsOrContains('Move it to a script file, or add it to keptInlineScripts() with its reason.');
 
         $views->test_no_view_carries_inline_javascript_beyond_the_kept_pieces();
     }
@@ -64,7 +64,7 @@ class InlineScriptProblemsTest extends TestCase
         };
 
         $this->expectException(AssertionFailedError::class);
-        $this->expectExceptionMessage("extend the app's TestCase");
+        $this->expectExceptionMessageIsOrContains("extend the app's TestCase");
 
         $checks->inlineScriptViewPaths();
     }

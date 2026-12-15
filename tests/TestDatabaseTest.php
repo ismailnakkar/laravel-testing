@@ -44,7 +44,7 @@ class TestDatabaseTest extends TestCase
     public function test_any_other_database_is_refused(string $driver, string $database): void
     {
         $this->expectException(UnsafeTestDatabase::class);
-        $this->expectExceptionMessage("Refusing to run the test suite against `{$database}`");
+        $this->expectExceptionMessageIsOrContains("Refusing to run the test suite against `{$database}`");
 
         TestDatabase::refuseUnsafe(['driver' => $driver, 'database' => $database]);
     }

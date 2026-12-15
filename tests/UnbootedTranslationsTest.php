@@ -25,7 +25,7 @@ class UnbootedTranslationsTest extends TestCase
         };
 
         $this->expectException(AssertionFailedError::class);
-        $this->expectExceptionMessage("extend the app's TestCase");
+        $this->expectExceptionMessageIsOrContains("extend the app's TestCase");
 
         $checks->translationDrift();
     }
