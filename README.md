@@ -22,7 +22,7 @@ major release, as it can fail a suite that passed; a fix that makes one do what 
 Needs PHP 8.4+, Laravel 13.23+ and PHPUnit 13.3+.
 
 ```bash
-composer require --dev ismailnakkar/laravel-testing:^2.2
+composer require --dev ismailnakkar/laravel-testing
 ```
 
 `IsolatesTestDatabase` needs a MariaDB or MySQL user that may create and drop the `testing%` databases (Sail's may).
